@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ASCII Portrait Data Generator</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0d0d10;
+    color: #e4e4e7;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #sidebar {
+    width: 340px;
+    background: #16161b;
+    border-right: 1px solid #27272a;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+  }
+  h2 { font-size: 16px; color: #fff; }
+  p.hint { font-size: 12px; color: #a1a1aa; line-height: 1.4; }
+  .control-group {
+    background: #1f1f26;
+    padding: 12px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  label { font-size: 12px; font-weight: 600; color: #d4d4d8; display: flex; justify-content: space-between; }
+  input[type="range"], input[type="file"], select { width: 100%; }
+  .tool-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  button {
+    background: #27272a;
+    color: #fff;
+    border: 1px solid #3f3f46;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    transition: 0.15s;
+  }
+  button:hover { background: #3f3f46; }
+  button.active { background: #3b82f6; border-color: #60a5fa; }
+  button.primary {
+    background: #10b981;
+    border-color: #34d399;
+    color: #042f2e;
+    font-weight: 700;
+    padding: 12px;
+    font-size: 13px;
+  }
+  button.primary:hover { background: #34d399; }
+  #workspace {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+    position: relative;
+    overflow: hidden;
+  }
+  canvas {
+    max-width: 95%;
+    max-height: 95%;
+    border: 1px solid #27272a;
+    cursor: crosshair;
+  }
+  #status {
+    position: absolute;
+    bottom: 12px;
+    left: 16px;
+    background: rgba(24, 24, 27, 0.85);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #a1a1aa;
+  }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>ASCII Portrait Generator</h2>
+  <p class="hint">1. ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക.<br>2. Eraser ഉപയോഗിച്ച് പശ്ചാത്തലത്തിലെ ഇലകൾ മായ്ക്കുക.<br>3. Hair, Eyes, Face, Hand എന്നിവ മാർക്ക് ചെയ്ത് Download ചെയ്യുക.</p>
+
+  <div class="control-group">
+    <label>1. Upload Photo</label>
+    <input type="file" id="imgInput" accept="image/*">
+  </div>
+
+  <div class="control-group">
+    <label>2. Select Brush / Marker</label>
+    <div class="tool-grid" id="toolButtons">
+      <button data-tool="0" class="active">🧹 Eraser (BG)</button>
+      <button data-tool="7">👗 Body / Dress</button>
+      <button data-tool="1">💇 Hair (Flow)</button>
+      <button data-tool="2">😊 Face</button>
+      <button data-tool="6">✋ Hands</button>
+      <button data-tool="5">🔴 Bindi</button>
+      <button data-tool="3">👁️ Left Eye</button>
+      <button data-tool="4">👁️ Right Eye</button>
+    </div>
+    <label>Brush Size <span id="brushVal">24</span></label>
+    <input type="range" id="brushSize" min="4" max="80" value="24">
+    <button id="autoDetectBtn">✨ Auto-Estimate Regions</button>
+  </div>
+
+  <div class="control-group">
+    <label>3. Contrast & Brightness</label>
+    <label>Contrast <span id="contrastVal">1.25</span></label>
+    <input type="range" id="contrast" min="0.6" max="2.2" step="0.05" value="1.25">
+    <label>Brightness <span id="brightVal">10</span></label>
+    <input type="range" id="brightness" min="-60" max="60" step="2" value="10">
+    <label>View Mode</label>
+    <select id="viewMode">
+      <option value="overlay">Photo + Region Overlay</option>
+      <option value="ascii">Live ASCII Preview</option>
+    </select>
+  </div>
+
+  <button class="primary" id="downloadBtn">⬇️ Download portrait-data.js</button>
+</div>
+
+<div id="workspace">
+  <canvas id="editorCanvas" width="768" height="1024"></canvas>
+  <div id="status">ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക...</div>
+</div>
+
+<script>
+const RAMP = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+const COLS = 170;
+const ROWS = 135;
+const SRC_W = 768;
+const SRC_H = 1024;
+
+const REGION_COLORS = {
+  0: 'rgba(0, 0, 0, 0.78)',       // Background (erased)
+  1: 'rgba(59, 130, 246, 0.42)',  // Hair
+  2: 'rgba(251, 191, 36, 0.38)',  // Face
+  3: 'rgba(16, 185, 129, 0.65)',  // Left Eye
+  4: 'rgba(6, 182, 212, 0.65)',   // Right Eye
+  5: 'rgba(239, 68, 68, 0.80)',   // Bindi
+  6: 'rgba(249, 115, 22, 0.45)',  // Hand
+  7: 'rgba(168, 85, 247, 0.35)'   // Body
+};
+
+const canvas = document.getElementById('editorCanvas');
+const ctx = canvas.getContext('2d');
+const offCanvas = document.createElement('canvas');
+offCanvas.width = SRC_W;
+offCanvas.height = SRC_H;
+const offCtx = offCanvas.getContext('2d');
+
+let loadedImg = null;
+let currentTool = 0;
+let brushRadius = 24;
+let isDrawing = false;
+let regGrid = new Uint8Array(COLS * ROWS); // 0 = BG, 1..7 = regions
+
+// UI Listeners
+document.querySelectorAll('#toolButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#toolButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentTool = parseInt(btn.dataset.tool, 10);
+  });
+});
+
+document.getElementById('brushSize').addEventListener('input', e => {
+  brushRadius = parseInt(e.target.value, 10);
+  document.getElementById('brushVal').textContent = brushRadius;
+});
+document.getElementById('contrast').addEventListener('input', e => {
+  document.getElementById('contrastVal').textContent = e.target.value;
+  render();
+});
+document.getElementById('brightness').addEventListener('input', e => {
+  document.getElementById('brightnessVal').textContent = e.target.value;
+  render();
+});
+document.getElementById('viewMode').addEventListener('change', render);
+
+document.getElementById('imgInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    loadedImg = img;
+    // Fit portrait centered
+    offCtx.fillStyle = '#000';
+    offCtx.fillRect(0, 0, SRC_W, SRC_H);
+    const scale = Math.min(SRC_W / img.width, SRC_H / img.height);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    offCtx.drawImage(img, (SRC_W - w) / 2, (SRC_H - h) / 2, w, h);
+    autoEstimate();
+    render();
+    document.getElementById('status').textContent = 'ഇമേജ് ലോഡ് ചെയ്തു. Eraser ഉപയോഗിച്ച് പശ്ചാത്തലം നീക്കം ചെയ്യുക.';
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+function autoEstimate() {
+  // Smart default portrait mask tailored for centered standing/half-body portrait
+  for (let r = 0; r < ROWS; r++) {
+    const ny = r / ROWS;
+    for (let c = 0; c < COLS; c++) {
+      const nx = c / COLS;
+      const i = r * COLS + c;
+      // Default outer foliage masked out
+      const dxCenter = Math.abs(nx - 0.50);
+      if (ny < 0.16 || dxCenter > 0.34) {
+        regGrid[i] = 0;
+        continue;
+      }
+      // Body
+      regGrid[i] = 7;
+      // Hair zone
+      if (ny >= 0.17 && ny <= 0.56 && dxCenter < 0.23) {
+        regGrid[i] = 1;
+      }
+      // Face oval
+      const fdx = (nx - 0.47) / 0.095;
+      const fdy = (ny - 0.325) / 0.085;
+      if (fdx * fdx + fdy * fdy <= 1.0) {
+        regGrid[i] = 2;
+      }
+      // Left & Right Eyes
+      if (Math.hypot((nx - 0.435) / 0.025, (ny - 0.305) / 0.014) <= 1.0) regGrid[i] = 3;
+      if (Math.hypot((nx - 0.505) / 0.025, (ny - 0.305) / 0.014) <= 1.0) regGrid[i] = 4;
+      // Bindi
+      if (Math.hypot((nx - 0.47) / 0.008, (ny - 0.285) / 0.008) <= 1.0) regGrid[i] = 5;
+      // Hands
+      if (Math.hypot((nx - 0.49) / 0.11, (ny - 0.71) / 0.075) <= 1.0) regGrid[i] = 6;
+    }
+  }
+}
+
+document.getElementById('autoDetectBtn').addEventListener('click', () => {
+  autoEstimate();
+  render();
+});
+
+function paintAt(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const sx = ((clientX - rect.left) / rect.width) * SRC_W;
+  const sy = ((clientY - rect.top) / rect.height) * SRC_H;
+
+  const cellW = SRC_W / COLS;
+  const cellH = SRC_H / ROWS;
+
+  for (let r = 0; r < ROWS; r++) {
+    const cy = (r + 0.5) * cellH;
+    for (let c = 0; c < COLS; c++) {
+      const cx = (c + 0.5) * cellW;
+      if (Math.hypot(cx - sx, cy - sy) <= brushRadius) {
+        regGrid[r * COLS + c] = currentTool;
+      }
+    }
+  }
+  render();
+}
+
+canvas.addEventListener('pointerdown', e => { isDrawing = true; paintAt(e.clientX, e.clientY); });
+canvas.addEventListener('pointermove', e => { if (isDrawing) paintAt(e.clientX, e.clientY); });
+window.addEventListener('pointerup', () => { isDrawing = false; });
+
+function getProcessedLuminance() {
+  const imgData = offCtx.getImageData(0, 0, SRC_W, SRC_H).data;
+  const contrast = parseFloat(document.getElementById('contrast').value);
+  const bright = parseFloat(document.getElementById('brightness').value);
+  const cellW = SRC_W / COLS;
+  const cellH = SRC_H / ROWS;
+  const lums = new Uint8Array(COLS * ROWS);
+
+  for (let r = 0; r < ROWS; r++) {
+    const py = Math.min(SRC_H - 1, Math.floor((r + 0.5) * cellH));
+    for (let c = 0; c < COLS; c++) {
+      const px = Math.min(SRC_W - 1, Math.floor((c + 0.5) * cellW));
+      const idx = (py * SRC_W + px) * 4;
+      let lum = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+      lum = (lum - 128) * contrast + 128 + bright;
+      lums[r * COLS + c] = Math.max(0, Math.min(255, Math.round(lum)));
+    }
+  }
+  return lums;
+}
+
+function render() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, SRC_W, SRC_H);
+  if (!loadedImg) return;
+
+  const mode = document.getElementById('viewMode').value;
+  const cellW = SRC_W / COLS;
+  const cellH = SRC_H / ROWS;
+  const lums = getProcessedLuminance();
+
+  if (mode === 'overlay') {
+    ctx.drawImage(offCanvas, 0, 0);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const reg = regGrid[r * COLS + c];
+        ctx.fillStyle = REGION_COLORS[reg];
+        ctx.fillRect(c * cellW, r * cellH, cellW + 0.5, cellH + 0.5);
+      }
+    }
+  } else {
+    ctx.font = `${(cellH * 1.12).toFixed(1)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i = r * COLS + c;
+        if (regGrid[i] === 0) continue;
+        const lum = lums[i];
+        if (lum < 18) continue;
+        const chIdx = Math.min(RAMP.length - 1, Math.floor((lum / 255) * (RAMP.length - 1)));
+        ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+        ctx.fillText(RAMP[chIdx], (c + 0.5) * cellW, (r + 0.5) * cellH);
+      }
+    }
+  }
+}
+
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  if (!loadedImg) {
+    alert('ആദ്യം ഒരു ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക!');
+    return;
+  }
+
+  const lums = getProcessedLuminance();
+  const cells = [];
+
+  // Compute bounding boxes for Face, Left Eye, Right Eye
+  let faceSumX = 0, faceSumY = 0, faceCnt = 0;
+  let eyeLMinX = COLS, eyeLMaxX = 0, eyeLMinY = ROWS, eyeLMaxY = 0, eyeLCnt = 0;
+  let eyeRMinX = COLS, eyeRMaxX = 0, eyeRMinY = ROWS, eyeRMaxY = 0, eyeRCnt = 0;
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const reg = regGrid[r * COLS + c];
+      if (reg === 2 || reg === 3 || reg === 4 || reg === 5) {
+        faceSumX += c; faceSumY += r; faceCnt++;
+      }
+      if (reg === 3) {
+        eyeLMinX = Math.min(eyeLMinX, c); eyeLMaxX = Math.max(eyeLMaxX, c);
+        eyeLMinY = Math.min(eyeLMinY, r); eyeLMaxY = Math.max(eyeLMaxY, r);
+        eyeLCnt++;
+      }
+      if (reg === 4) {
+        eyeRMinX = Math.min(eyeRMinX, c); eyeRMaxX = Math.max(eyeRMaxX, c);
+        eyeRMinY = Math.min(eyeRMinY, r); eyeRMaxY = Math.max(eyeRMaxY, r);
+        eyeRCnt++;
+      }
+    }
+  }
+
+  const faceCx = faceCnt > 0 ? (faceSumX / faceCnt) / COLS : 0.48;
+  const faceCy = faceCnt > 0 ? (faceSumY / faceCnt) / ROWS : 0.33;
+  const eyeLCx = eyeLCnt > 0 ? ((eyeLMinX + eyeLMaxX) * 0.5 + 0.5) / COLS : faceCx - 0.035;
+  const eyeLCy = eyeLCnt > 0 ? ((eyeLMinY + eyeLMaxY) * 0.5 + 0.5) / ROWS : faceCy - 0.02;
+  const eyeRCx = eyeRCnt > 0 ? ((eyeRMinX + eyeRMaxX) * 0.5 + 0.5) / COLS : faceCx + 0.035;
+  const eyeRCy = eyeRCnt > 0 ? ((eyeRMinY + eyeRMaxY) * 0.5 + 0.5) / ROWS : faceCy - 0.02;
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const i = r * COLS + c;
+      const reg = regGrid[i];
+      if (reg === 0) continue;
+
+      const lum = lums[i];
+      if (lum < 16) continue;
+
+      const idx = Math.min(RAMP.length - 1, Math.max(1, Math.floor((lum / 255) * (RAMP.length - 1))));
+      let hw = 0, hs = 0, hz = 0, uOrEdge = 0, vInt = 0;
+
+      if (reg === 1) {
+        // Hair parameters (weight increases downward, zone assigned by position)
+        const ny = r / ROWS;
+        const nx = c / COLS;
+        hw = Math.min(100, Math.max(15, Math.round(((ny - 0.15) / 0.45) * 100)));
+        hs = (c * 3 + Math.floor(r * 0.25)) % 24;
+        if (ny < 0.25) hz = 0;
+        else if (ny > 0.44) hz = nx < faceCx ? 3 : 4;
+        else hz = nx < faceCx ? 1 : 2;
+
+        // Check outer hair edge for stray particles
+        const hasBgNeighbor =
+          (c > 0 && regGrid[i - 1] === 0) ||
+          (c < COLS - 1 && regGrid[i + 1] === 0) ||
+          (r > 0 && regGrid[i - COLS] === 0) ||
+          (r < ROWS - 1 && regGrid[i + COLS] === 0);
+        uOrEdge = hasBgNeighbor ? 1 : 0;
+      } else if (reg === 3 && eyeLCnt > 0) {
+        const u = (c - (eyeLMinX + eyeLMaxX) * 0.5) / Math.max(1, (eyeLMaxX - eyeLMinX) * 0.5);
+        const v = (r - (eyeLMinY + eyeLMaxY) * 0.5) / Math.max(1, (eyeLMaxY - eyeLMinY) * 0.5);
+        uOrEdge = Math.round(Math.max(-1, Math.min(1, u)) * 100);
+        vInt = Math.round(Math.max(-1, Math.min(1, v)) * 100);
+      } else if (reg === 4 && eyeRCnt > 0) {
+        const u = (c - (eyeRMinX + eyeRMaxX) * 0.5) / Math.max(1, (eyeRMaxX - eyeRMinX) * 0.5);
+        const v = (r - (eyeRMinY + eyeRMaxY) * 0.5) / Math.max(1, (eyeRMaxY - eyeRMinY) * 0.5);
+        uOrEdge = Math.round(Math.max(-1, Math.min(1, u)) * 100);
+        vInt = Math.round(Math.max(-1, Math.min(1, v)) * 100);
+      }
+
+      cells.push([c, r, idx, lum, reg, hw, hs, hz, uOrEdge, vInt]);
+    }
+  }
+
+  const output = `window.PORTRAIT_DATA = ${JSON.stringify({
+    cols: COLS,
+    rows: ROWS,
+    srcW: SRC_W,
+    srcH: SRC_H,
+    ramp: RAMP,
+    faceCenter: [Number(faceCx.toFixed(4)), Number(faceCy.toFixed(4))],
+    eyes: {
+      left:  { cx: Number(eyeLCx.toFixed(4)), cy: Number(eyeLCy.toFixed(4)) },
+      right: { cx: Number(eyeRCx.toFixed(4)), cy: Number(eyeRCy.toFixed(4)) }
+    },
+    cells
+  })};\n`;
+
+  const blob = new Blob([output], { type: 'application/javascript' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'portrait-data.js';
+  a.click();
+});
+</script>
+</body>
+</html>
